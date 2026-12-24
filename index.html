@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estação</title>
+    <!-- Tailwind CSS for responsive layout and utility styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter for clean, elegant typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400&display=swap" rel="stylesheet">
+    <style>
+        /* Ensure pure black background and smooth font rendering */
+        body {
+            background-color: #000000;
+            color: #ffffff;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Subtle pulsing animation for when audio is awaiting user interaction */
+        @keyframes subtlePulse {
+            0%, 100% {
+                opacity: 0.25;
+            }
+            50% {
+                opacity: 0.75;
+            }
+        }
+
+        .awaiting-interaction {
+            animation: subtlePulse 2.8s ease-in-out infinite;
+        }
+
+        /* Gentle steady state when audio is actively playing */
+        .audio-active {
+            opacity: 0.45;
+            transition: opacity 0.6s ease;
+        }
+
+        /* Completely paused by user */
+        .audio-paused {
+            opacity: 0.2;
+            transition: opacity 0.6s ease;
+        }
+    </style>
+</head>
+<body class="bg-black text-white min-h-screen w-full flex flex-col items-center justify-center p-6 sm:p-10 md:p-16 cursor-pointer">
+
+    <!-- Main Centered Content Container -->
+    <main class="max-w-4xl w-full flex flex-col items-center justify-center text-center space-y-8 sm:space-y-12">
+        <!-- Main Quote -->
+        <h1 class="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extralight tracking-tight leading-relaxed sm:leading-snug text-white">
+            "Nem sempre o problema é o barulho lá fora, mas a estação em que estamos sintonizados. Quando o chiado ensurdece, gire o ponto de vista."
+        </h1>
+
+        <!-- Subtle Volume Hint / Audio Toggle Trigger -->
+        <p id="volumeHint" class="text-xs sm:text-sm font-light tracking-[0.25em] lowercase text-white awaiting-interaction">
+            aumente o volume
+        </p>
+    </main>
+
+    <script>
+        /**
+         * Web Audio API Radio/Morse Signal Synthesizer
+         * Generates a repeating rhythmic high-pitched tone (1050Hz - 1150Hz)
+         * with short and long pulses mimicking a radio tuning / morse signal.
+         */
+        let audioCtx = null;
+        let masterGain = null;
+        let isPlaying = false;
+        let isInitialized = false;
+        let sequenceTimer = null;
+
+        const volumeHint = document.getElementById('volumeHint');
+
+        // Rhythmic pattern: [durationInSeconds, isSoundOn, frequencyHz]
+        // Mimics a soft, atmospheric radio beacon / Morse code sequence
+        const signalPattern = [
+            [0.09, true, 1100],   // Short beep
+            [0.09, false, 0],     // Short gap
+            [0.09, true, 1100],   // Short beep
+            [0.09, false, 0],     // Short gap
+            [0.32, true, 1080],   // Long beep
+            [0.25, false, 0],     // Medium gap
+            [0.09, true, 1120],   // Short beep
+            [0.12, false, 0],     // Gap
+            [0.28, true, 1050],   // Long beep
+            [0.12, false, 0],     // Gap
+            [0.08, true, 1100],   // Short beep
+            [0.08, false, 0],     // Gap
+            [0.08, true, 1100],   // Short beep
+            [1.40, false, 0]      // Long pause before repeating loop
+        ];
+
+        let patternIndex = 0;
+
+        /**
+         * Initializes the Web Audio Context and master gain node.
+         */
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+
+                masterGain = audioCtx.createGain();
+                // Keep volume gentle and atmospheric so it doesn't startle the user
+                masterGain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                masterGain.connect(audioCtx.destination);
+                isInitialized = true;
+            }
+        }
+
+        /**
+         * Plays a single smoothed tone pulse using an oscillator.
+         * Uses gentle attack and release ramps to prevent audible clicking.
+         */
+        function playPulse(duration, frequency) {
+            if (!audioCtx || !masterGain || !isPlaying) return;
+
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const pulseGain = audioCtx.createGain();
+
+            osc.type = 'sine'; // Clean radio signal sine wave
+            osc.frequency.setValueAtTime(frequency, now);
+
+            // Smooth envelope to avoid harsh clicks
+            pulseGain.gain.setValueAtTime(0.0001, now);
+            pulseGain.gain.linearRampToValueAtTime(1.0, now + 0.015);
+            pulseGain.gain.setValueAtTime(1.0, now + Math.max(0.02, duration - 0.02));
+            pulseGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+            osc.connect(pulseGain);
+            pulseGain.connect(masterGain);
+
+            osc.start(now);
+            osc.stop(now + duration + 0.01);
+        }
+
+        /**
+         * Recursive scheduler that steps through the Morse/radio pattern continuously.
+         */
+        function runSequence() {
+            if (!isPlaying) return;
+
+            const [duration, isSoundOn, frequency] = signalPattern[patternIndex];
+
+            if (isSoundOn) {
+                playPulse(duration, frequency);
+            }
+
+            patternIndex = (patternIndex + 1) % signalPattern.length;
+            sequenceTimer = setTimeout(runSequence, duration * 1000);
+        }
+
+        /**
+         * Updates the visual state of the "aumente o volume" text.
+         */
+        function updateHintUI(state) {
+            volumeHint.classList.remove('awaiting-interaction', 'audio-active', 'audio-paused');
+            if (state === 'awaiting') {
+                volumeHint.classList.add('awaiting-interaction');
+            } else if (state === 'playing') {
+                volumeHint.classList.add('audio-active');
+            } else {
+                volumeHint.classList.add('audio-paused');
+            }
+        }
+
+        /**
+         * Starts the audio loop safely.
+         */
+        async function startAudio() {
+            try {
+                initAudio();
+                if (audioCtx.state === 'suspended') {
+                    await audioCtx.resume();
+                }
+
+                if (audioCtx.state === 'running' && !isPlaying) {
+                    isPlaying = true;
+                    updateHintUI('playing');
+                    clearTimeout(sequenceTimer);
+                    runSequence();
+                } else if (audioCtx.state !== 'running') {
+                    // Browser blocked autoplay
+                    updateHintUI('awaiting');
+                }
+            } catch (error) {
+                console.warn('Audio playback could not start automatically:', error);
+                updateHintUI('awaiting');
+            }
+        }
+
+        /**
+         * Stops the audio loop smoothly.
+         */
+        function stopAudio() {
+            isPlaying = false;
+            clearTimeout(sequenceTimer);
+            updateHintUI('paused');
+        }
+
+        /**
+         * Toggles audio play/pause on user interaction.
+         */
+        function toggleAudio() {
+            if (isPlaying) {
+                stopAudio();
+            } else {
+                startAudio();
+            }
+        }
+
+        // Clicking or tapping anywhere on the screen toggles the sound
+        document.body.addEventListener('click', toggleAudio);
+
+        // Attempt autoplay on page load
+        window.addEventListener('load', () => {
+            startAudio();
+        });
+    </script>
+</body>
+</html>
